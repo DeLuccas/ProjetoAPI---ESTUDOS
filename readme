@@ -1,0 +1,109 @@
+[1 tool called]
+
+### Preparação e Execução
+
+- Instale dependências uma vez: `npm install`.
+- Suba o servidor: `npm start` (usa `server.js`, porta 3000 por padrão).
+- Dados ficam em `Map`s na memória (`src/models/dataStore.js`), então reiniciar limpa tudo.
+- Use ferramentas tipo Insomnia/Postman/curl para chamar os endpoints REST (`/accounts`, `/transactions`, `/reports/summary`). Garanta `Content-Type: application/json`.
+
+### Roteiro de Testes Manuais (passo a passo)
+
+1. **Criar primeira conta**  
+   `POST /accounts` com corpo `{ "userId": "user-1", "name": "Carteira", "type": "cash" }`.  
+   O serviço cria a conta e, se o usuário ainda não existir, ele é criado automaticamente (`UserService.ensureUser`).  
+2. **Listar contas do usuário**  
+   `GET /accounts?userId=user-1` para conferir retorno com `label` e `order`.  
+3. **Registrar receita**  
+   `POST /transactions` exemplo:  
+   ```json
+   {
+     "userId": "user-1",
+     "accountId": "<id da conta>",
+     "type": "income",
+     "amount": 2500,
+     "date": "2025-11-01",
+     "categoryName": "Salário"
+   }
+   ```
+   A API valida se a conta pertence ao usuário e cria/usa a categoria informada.  
+4. **Registrar despesa**  
+   Mesmo endpoint, mudando `type` para `expense`, outro valor/data/categoria.  
+5. **Listar transações**  
+   `GET /transactions?userId=user-1` e depois filtre com `type=expense` ou `accountId=...` para mostrar filtros funcionando.  
+6. **Gerar relatório mensal**  
+   `GET /reports/summary?userId=user-1&month=2025-11` retorna totais de receita, despesa, saldo, quantidade de transações e soma por categoria.  
+7. (Opcional) Demonstre erro controlado: tente criar transação com `accountId` de outro usuário para mostrar validação (`Conta inválida...`).
+
+### Fluxos Técnicos para Explicar
+
+- **Contas / Usuários**  
+  `AccountService` garante que `userId`, `name`, `type` existam; chama `UserService.ensureUser` para criar o usuário se for a primeira interação e formata cada conta com rótulo e ordem para exibição.
+
+```
+10:34:/Users/klubi/Desktop/Klubi/ProjetoAPI - ESTUDOS/src/services/AccountService.js
+createAccount(payload) {
+  ...
+  this.userService.ensureUser(userId, userName || name);
+  const accountEntity = createAccount({ userId, name, type });
+  return this.repository.save(accountEntity);
+}
+```
+
+- **Transações / Categorias**  
+  `TransactionService` valida todos os campos obrigatórios, confere se a conta pertence ao usuário e usa `CategoryService.ensureCategory` para reaproveitar ou criar categorias automaticamente antes de salvar a transação.
+
+```
+11:35:/Users/klubi/Desktop/Klubi/ProjetoAPI - ESTUDOS/src/services/TransactionService.js
+const account = this.accountRepository.findById(accountId);
+if (!account || account.userId !== userId) {
+  throw new Error('Conta inválida para o usuário informado');
+}
+const category = this.categoryService.ensureCategory({
+  userId,
+  categoryId: payload.categoryId,
+  categoryName: payload.categoryName,
+  kind: payload.kind || type,
+});
+```
+
+- **Relatórios**  
+  `ReportService.getMonthlySummary` filtra transações por `month` (`YYYY-MM`), acumula receitas/despesas, calcula saldo e agrega por categoria (nome ou “Sem categoria”).
+
+```
+7:49:/Users/klubi/Desktop/Klubi/ProjetoAPI - ESTUDOS/src/services/ReportService.js
+const totals = targetTransactions.reduce(
+  (acc, transaction) => {
+    if (transaction.type === 'income') acc.income += transaction.amount;
+    else acc.expense += transaction.amount;
+    return acc;
+  },
+  { income: 0, expense: 0 },
+);
+const balance = totals.income - totals.expense;
+```
+
+- **Arquitetura**  
+  - Express 5 servindo rotas em `src/routes/*`.
+  - Serviços aplicam regras de negócio; repositórios genéricos (`BaseRepository`) persistem em `Map`s.
+  - Fábricas (`accountFactory`, `transactionFactory`, `categoryFactory`) garantem consistência e geram IDs com `crypto.randomUUID`.
+  - Sem banco de dados nem autenticação: ideal para estudo e demonstração de camadas.
+
+### Resumo para Apresentar ao Chefe
+
+- **Objetivo**: API de finanças pessoais para estudos, permitindo cadastrar contas, lançar receitas/despesas e gerar resumo mensal categorizado.
+- **Tecnologias-chave**: Node.js + Express 5, estilo modular (routes → services → repositories → data store), geração de IDs única com `crypto.randomUUID`.
+- **Diferenciais Técnicos**:
+  - Validações server-side em todas as entradas.
+  - Criação automática de usuários e categorias durante os fluxos, reduzindo fricção no front.
+  - Dados estruturados para fácil consumo (`label`/`order`, agregações no relatório).
+- **Limitações atuais**: armazenamento somente em memória, sem autenticação/autorizações e sem testes automatizados (script `npm test` placeholder). Destaque como próximos passos.
+
+### Como explicar os fluxos
+
+- **Fluxo “Onboarding”**: criar conta → usuário é criado se não existir → lista contas verifica formatação.
+- **Fluxo “Operação do dia a dia”**: lançar receitas/despesas → validação de conta → categoria garantida → listagem com filtros.
+- **Fluxo “Análise”**: `GET /reports/summary` para mostrar visão mensal (totais, saldo, categorias).
+- **Erro controlado**: Mostre como o serviço responde com `400` e mensagem clara quando dados são inconsistentes.
+
+Com esse roteiro você demonstra domínio da arquitetura, entende cada camada e consegue reproduzir todo o ciclo de uso da API durante a apresentação.
